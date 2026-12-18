@@ -1,31 +1,83 @@
-"""Доменные тесты book_room. Допишите тесты по TODO ниже."""
+"""Доменные тесты правил бронирования без подключения к БД."""
 
 from datetime import datetime
 
 import pytest
 
+from app.models import Booking
 from app.service import book_room
 
-# TODO: пометьте каждый тест в этом файле маркером unit (@pytest.mark.unit)
 
-# TODO: тест успешного бронирования без пересечений:
-#  бронирование появляется в fake_bookings.added
+def at(time: str) -> datetime:
+    return datetime.fromisoformat(f"2030-01-15T{time}:00")
 
-# TODO: тест на несуществующую комнату: поднимается LookupError
 
-# TODO: тест на интервал, где начало не раньше конца (start >= end):
-#  поднимается ValueError
+@pytest.mark.unit
+def test_book_room_creates_booking(room, fake_rooms, fake_bookings):
+    booking = book_room(
+        room.id, "Анна", at("10:00"), at("11:00"), fake_rooms, fake_bookings
+    )
 
-# TODO: параметризованный тест границ пересечения. Заранее добавьте
-#  в fake_bookings.added бронирование на 10:00-11:00 и параметризуйте
-#  интервалы:
-#  - (09:00, 10:00) не пересекается, бронирование должно пройти
-#  - (11:00, 12:00) не пересекается, бронирование должно пройти
-#  - (10:30, 11:30) пересекается частично, ValueError
-#  - (09:30, 10:30) пересекается частично, ValueError
-#  - (10:00, 11:00) совпадает полностью, ValueError
-#  - (09:00, 12:00) полностью покрывает существующее бронирование, ValueError
-#  - (10:15, 10:45) полностью внутри существующего бронирования, ValueError
+    assert fake_bookings.added == [booking]
+    assert booking.room_id == room.id
+    assert booking.organizer == "Анна"
+    assert booking.start_time == at("10:00")
+    assert booking.end_time == at("11:00")
 
-# TODO: в негативных случаях проверьте, что fake_bookings.added
-#  не изменился по сравнению с состоянием до вызова
+
+@pytest.mark.unit
+def test_book_room_missing_room(fake_rooms, fake_bookings):
+    before = fake_bookings.added.copy()
+
+    with pytest.raises(LookupError):
+        book_room(999, "Анна", at("10:00"), at("11:00"), fake_rooms, fake_bookings)
+
+    assert fake_bookings.added == before
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("start,end", [("10:00", "10:00"), ("11:00", "10:00")])
+def test_book_room_invalid_interval(room, fake_rooms, fake_bookings, start, end):
+    before = fake_bookings.added.copy()
+
+    with pytest.raises(ValueError):
+        book_room(room.id, "Анна", at(start), at(end), fake_rooms, fake_bookings)
+
+    assert fake_bookings.added == before
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "start,end,allowed",
+    [
+        ("09:00", "10:00", True),
+        ("11:00", "12:00", True),
+        ("09:30", "10:30", False),
+        ("10:30", "11:30", False),
+        ("10:00", "11:00", False),
+        ("09:00", "12:00", False),
+        ("10:15", "10:45", False),
+    ],
+)
+def test_booking_overlap(room, fake_rooms, fake_bookings, start, end, allowed):
+    fake_bookings.add(
+        Booking(
+            room_id=room.id,
+            organizer="Анна",
+            start_time=at("10:00"),
+            end_time=at("11:00"),
+        )
+    )
+    before = fake_bookings.added.copy()
+
+    if allowed:
+        booking = book_room(
+            room.id, "Борис", at(start), at(end), fake_rooms, fake_bookings
+        )
+        assert fake_bookings.added == before + [booking]
+        assert booking.start_time == at(start)
+        assert booking.end_time == at(end)
+    else:
+        with pytest.raises(ValueError):
+            book_room(room.id, "Борис", at(start), at(end), fake_rooms, fake_bookings)
+        assert fake_bookings.added == before
